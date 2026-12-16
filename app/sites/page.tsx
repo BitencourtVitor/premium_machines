@@ -82,7 +82,8 @@ export default function SitesPage() {
       setCalendarAllocations(allocs)
 
       let allEvents = eventsData.success ? (eventsData.events || []) : []
-      const machineIds = allocs.map((a: any) => a.machine_id).slice(0, 15)
+      // todas as máquinas da obra: antes só as 15 primeiras recebiam o histórico completo
+      const machineIds = Array.from(new Set(allocs.map((a: any) => a.machine_id))) as string[]
       if (machineIds.length > 0) {
         const results = await Promise.all(
           machineIds.map((mId: string) => fetch(`/api/events?machine_id=${mId}&limit=500`).then(r => r.json()))

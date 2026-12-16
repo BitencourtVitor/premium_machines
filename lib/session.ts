@@ -43,6 +43,8 @@ export function getSessionUser(): SessionUser | null {
 export function clearSession(): void {
   if (typeof window !== 'undefined') {
     localStorage.removeItem(SESSION_KEY)
+    // apaga também o cookie de sessão conferido no servidor
+    if (typeof fetch === 'function') fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
   }
 }
 

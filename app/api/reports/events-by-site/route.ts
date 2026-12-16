@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseServer } from '@/lib/supabase-server'
 import { calculateAllocationDayBreakdown } from '@/lib/allocation/financial'
+import { fetchAll } from '@/lib/public-api/data'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,43 +14,47 @@ export async function GET(request: NextRequest) {
     const siteIdsParam = searchParams.get('siteIds')
     const siteIds = siteIdsParam ? siteIdsParam.split(',').filter(Boolean) : []
 
-    let query = supabaseServer
-      .from('allocation_events')
-      .select(`
-        id,
-        event_type,
-        event_date,
-        end_date,
-        downtime_reason,
-        downtime_description,
-        gera_backcharge,
-        construction_type,
-        lot_building_number,
-        status,
-        machine:machines!machine_id(id, unit_number, machine_type:machine_types(id, nome)),
-        extension:machines!extension_id(id, unit_number, machine_type:machine_types(id, nome)),
-        site:sites(id, title, address, city),
-        created_by_user:users!created_by(id, nome)
-      `)
-      .eq('status', 'approved')
-      .not('site_id', 'is', null)
-      .order('event_date', { ascending: true })
+    // Paginado: o Supabase corta cada resposta em 1000 linhas e "todo o período" passa disso.
+    const buildQuery = () => {
+      let query = supabaseServer
+        .from('allocation_events')
+        .select(`
+          id,
+          event_type,
+          event_date,
+          end_date,
+          downtime_reason,
+          downtime_description,
+          gera_backcharge,
+          construction_type,
+          lot_building_number,
+          status,
+          machine:machines!machine_id(id, unit_number, machine_type:machine_types(id, nome)),
+          extension:machines!extension_id(id, unit_number, machine_type:machine_types(id, nome)),
+          site:sites(id, title, address, city),
+          created_by_user:users!created_by(id, nome)
+        `)
+        .eq('status', 'approved')
+        .not('site_id', 'is', null)
+        .order('event_date', { ascending: true })
+        .order('id', { ascending: true })
 
-    if (!allPeriod) {
-      if (dateFrom) query = query.gte('event_date', dateFrom)
-      if (dateTo) {
-        const end = new Date(dateTo)
-        end.setHours(23, 59, 59, 999)
-        query = query.lte('event_date', end.toISOString())
+      if (!allPeriod) {
+        if (dateFrom) query = query.gte('event_date', dateFrom)
+        if (dateTo) {
+          const end = new Date(dateTo)
+          end.setHours(23, 59, 59, 999)
+          query = query.lte('event_date', end.toISOString())
+        }
       }
+
+      if (siteIds.length > 0) {
+        query = query.in('site_id', siteIds)
+      }
+      return query
     }
 
-    if (siteIds.length > 0) {
-      query = query.in('site_id', siteIds)
-    }
-
-    const { data: events, error } = await query
-    if (error) throw error
+    const events = await fetchAll<any>(buildQuery)
 
     // Group by site
     const siteMap = new Map<string, { site: any; events: any[] }>()

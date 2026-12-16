@@ -138,13 +138,14 @@ export function useMapModals({ selectedSite, setSelectedSite }: UseMapModalsProp
         
         // Agora buscamos também eventos globais para as máquinas que passaram por aqui
         // para garantir que a inferência de estado funcione corretamente
-        const machinesAtSite = (allocationsData.allocations || []).map((a: any) => a.machine_id)
+        // todas as máquinas da obra (antes só as 15 primeiras recebiam o histórico completo)
+        const machinesAtSite = Array.from(new Set((allocationsData.allocations || []).map((a: any) => a.machine_id))) as string[]
         
         let allRelatedEvents = [...(eventsData.events || [])]
         
         // Se houver máquinas, buscamos os últimos eventos delas para complementar
         if (machinesAtSite.length > 0) {
-          const machineEventsPromises = machinesAtSite.slice(0, 15).map((mId: string) => 
+          const machineEventsPromises = machinesAtSite.map((mId: string) =>
             fetch(`/api/events?machine_id=${mId}&limit=500`).then(r => r.json())
           )
           
