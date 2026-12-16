@@ -3,6 +3,7 @@ import { supabaseServer } from '@/lib/supabase-server'
 
 export const dynamic = 'force-dynamic'
 import { verifyPin } from '@/lib/auth'
+import { SESSION_COOKIE, sessionCookieOptions, signSession } from '@/lib/sessionToken'
 
 export async function POST(request: NextRequest) {
   try {
@@ -50,7 +51,10 @@ export async function POST(request: NextRequest) {
       supplier_id: user.supplier_id,
     }
 
-    return NextResponse.json({ success: true, user: sessionUser })
+    const res = NextResponse.json({ success: true, user: sessionUser })
+    // sessão conferida pelo middleware em toda rota de /api (SEG-1)
+    res.cookies.set(SESSION_COOKIE, await signSession(user), sessionCookieOptions)
+    return res
   } catch (error) {
     console.error('Login error:', error)
     return NextResponse.json({ success: false, message: 'Internal error' }, { status: 500 })

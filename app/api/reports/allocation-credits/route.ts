@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseServer } from '@/lib/supabase-server'
-import { diffDays, buildMaintenancePeriods, maintenanceCreditDaysFromDurationMs, calculateAllocationDayBreakdown } from '@/lib/allocation/financial'
+import {
+  diffDays,
+  buildMaintenancePeriods,
+  maintenanceCreditDaysFromDurationMs,
+  allocationCostsFrom,
+  allocationDayBreakdownFrom,
+  pickSupplierMachineTypeRate,
+} from '@/lib/allocation/financial'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +35,11 @@ export async function GET(request: NextRequest) {
         unit_number,
         notas,
         ownership_type,
+        supplier_id,
+        machine_type_id,
+        daily_rate,
+        weekly_rate,
+        monthly_rate,
         supplier:suppliers(id, nome),
         machine_type:machine_types(id, nome, is_attachment)
       `
@@ -257,23 +269,6 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Custo por alocação (final se já encerrou, estimado até hoje/fim do período se ainda em aberto) —
-    // reaproveita o mesmo motor de cálculo por blocos usado nas outras telas.
-    await Promise.all(
-      allocationCredits.map(async (row) => {
-        try {
-          const windowEnd = row.end_date || ongoingEffectiveEndIso
-          const breakdown = await calculateAllocationDayBreakdown(row.machine_id, row.start_date, windowEnd)
-          row.valid_cost = breakdown.valid_cost
-          row.gross_cost = breakdown.gross_cost
-          row.credit_amount = breakdown.credit_amount
-          row.rate_source = breakdown.rate_source
-        } catch (error) {
-          console.error(`Erro ao calcular custo da alocação ${row.allocation_event_id}:`, error)
-        }
-      })
-    )
-
     const periodFilteredCredits = (startDateFilter || endDateFilter)
       ? allocationCredits.filter(row => {
           const rowStartMs = new Date(row.start_date).getTime()
@@ -284,6 +279,34 @@ export async function GET(request: NextRequest) {
           )
         })
       : allocationCredits
+
+    // Custo por alocação (final se já encerrou, estimado até hoje/fim do período se ainda em aberto),
+    // com o mesmo motor de blocos de calculateAllocationDayBreakdown. Antes era chamado por linha
+    // (3 a 4 consultas cada) e estourava os 30 s da Vercel; agora as taxas vêm numa leitura só e o
+    // cálculo é em memória, só para as linhas que passaram no filtro de período.
+    const { data: rateRows, error: ratesError } = await supabaseServer
+      .from('supplier_machine_type_rates')
+      .select('supplier_id, machine_type_id, daily_rate, weekly_rate, four_week_rate, override_daily_rate, override_weekly_rate, override_four_week_rate, effective_from')
+    if (ratesError) throw ratesError
+
+    for (const row of periodFilteredCredits) {
+      const machine = machinesById.get(row.machine_id)
+      const windowEnd = row.end_date || ongoingEffectiveEndIso
+      // mesma janela de calculateAllocationDayBreakdown: paradas aprovadas até o fim da alocação
+      const downtime = (downtimeEventsByMachine.get(row.machine_id) || []).filter(e => toMs(e.event_date) <= toMs(windowEnd))
+      const periods = buildMaintenancePeriods(downtime)
+      const rate = machine?.supplier_id && machine?.machine_type_id
+        ? pickSupplierMachineTypeRate(rateRows || [], machine.supplier_id, machine.machine_type_id, windowEnd)
+        : null
+      const breakdown = allocationDayBreakdownFrom(
+        periods, row.start_date, windowEnd,
+        allocationCostsFrom(machine, rate, row.start_date, windowEnd, periods)
+      )
+      row.valid_cost = breakdown.valid_cost
+      row.gross_cost = breakdown.gross_cost
+      row.credit_amount = breakdown.credit_amount
+      row.rate_source = breakdown.rate_source
+    }
 
     periodFilteredCredits.sort(
       (a, b) => new Date(b.end_date || ongoingEffectiveEndIso).getTime() - new Date(a.end_date || ongoingEffectiveEndIso).getTime()
