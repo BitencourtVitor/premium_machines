@@ -275,14 +275,50 @@ export async function getHistoricalSiteAllocations(siteId: string): Promise<Acti
     throw new Error(`Error fetching machines data: ${machinesError.message}`)
   }
 
+  const historicalAllocations = buildHistoricalSiteAllocations(siteId, allEvents || [], machinesData || [])
+
+  // 4.5 Custo por ciclo de alocação (separado por alocação, nunca agregado) — final se o ciclo já
+  // encerrou (actual_end_date), estimado até hoje se ainda está em aberto.
+  const today = new Date().toISOString()
+  await Promise.all(
+    historicalAllocations
+      .filter(a => a.machine_ownership === 'rented' && a.allocation_start)
+      .map(async (allocation) => {
+        try {
+          const windowEnd = allocation.actual_end_date || today
+          const breakdown = await calculateAllocationDayBreakdown(allocation.machine_id, allocation.allocation_start, windowEnd)
+          allocation.valid_cost = breakdown.valid_cost
+          allocation.gross_cost = breakdown.gross_cost
+          allocation.credit_amount = breakdown.credit_amount
+          allocation.rate_source = breakdown.rate_source
+        } catch (error) {
+          console.error(`Erro ao calcular custo do histórico da máquina ${allocation.machine_id}:`, error)
+        }
+      })
+  )
+
+  // 4. Ordenar por data de início decrescente para o UI
+  return historicalAllocations.sort((a, b) => {
+    const dateA = new Date(a.start_date || a.allocation_start).getTime()
+    const dateB = new Date(b.start_date || b.allocation_start).getTime()
+    return dateB - dateA
+  })
+}
+
+/**
+ * Parte pura de getHistoricalSiteAllocations: recebe os eventos (não rejeitados, sem abastecimento,
+ * em ordem cronológica) e as máquinas envolvidas e devolve os ciclos de alocação que passaram pela
+ * obra, sem custo. A API pública usa a mesma função.
+ */
+export function buildHistoricalSiteAllocations(siteId: string, allEvents: any[], machinesData: any[]): ActiveAllocation[] {
   // Criar um mapa de máquinas para acesso rápido
   const machinesMap = new Map()
-  machinesData?.forEach(m => machinesMap.set(m.id, m))
+  machinesData.forEach(m => machinesMap.set(m.id, m))
 
   // 3. Processar eventos por máquina
   const eventsByMachine = new Map<string, any[]>()
   
-  allEvents?.forEach(event => {
+  allEvents.forEach(event => {
     if (event.machine_id) {
       if (!eventsByMachine.has(event.machine_id)) eventsByMachine.set(event.machine_id, [])
       eventsByMachine.get(event.machine_id)?.push(event)
@@ -405,32 +441,7 @@ export async function getHistoricalSiteAllocations(siteId: string): Promise<Acti
     }
   }
 
-  // 4.5 Custo por ciclo de alocação (separado por alocação, nunca agregado) — final se o ciclo já
-  // encerrou (actual_end_date), estimado até hoje se ainda está em aberto.
-  const today = new Date().toISOString()
-  await Promise.all(
-    historicalAllocations
-      .filter(a => a.machine_ownership === 'rented' && a.allocation_start)
-      .map(async (allocation) => {
-        try {
-          const windowEnd = allocation.actual_end_date || today
-          const breakdown = await calculateAllocationDayBreakdown(allocation.machine_id, allocation.allocation_start, windowEnd)
-          allocation.valid_cost = breakdown.valid_cost
-          allocation.gross_cost = breakdown.gross_cost
-          allocation.credit_amount = breakdown.credit_amount
-          allocation.rate_source = breakdown.rate_source
-        } catch (error) {
-          console.error(`Erro ao calcular custo do histórico da máquina ${allocation.machine_id}:`, error)
-        }
-      })
-  )
-
-  // 4. Ordenar por data de início decrescente para o UI
-  return historicalAllocations.sort((a, b) => {
-    const dateA = new Date(a.start_date || a.allocation_start).getTime()
-    const dateB = new Date(b.start_date || b.allocation_start).getTime()
-    return dateB - dateA
-  })
+  return historicalAllocations
 }
 
 /**

@@ -155,14 +155,25 @@ export async function getSupplierMachineTypeRate(
     .limit(1)
     .maybeSingle()
 
-  if (!data) return null
+  return data ? rateRowToBlockRates(data) : null
+}
 
+export function rateRowToBlockRates(data: any): BlockRates & { effectiveFrom: string } {
   return {
     daily: data.override_daily_rate ?? data.daily_rate ?? null,
     weekly: data.override_weekly_rate ?? data.weekly_rate ?? null,
     fourWeek: data.override_four_week_rate ?? data.four_week_rate ?? null,
     effectiveFrom: data.effective_from,
   }
+}
+
+/** Mesma regra de getSupplierMachineTypeRate, sobre linhas já carregadas: a vigente mais recente <= asOfDate. */
+export function pickSupplierMachineTypeRate(rows: any[], supplierId: string, machineTypeId: string, asOfDate: string) {
+  const day = asOfDate.split('T')[0]
+  const row = rows
+    .filter(r => r.supplier_id === supplierId && r.machine_type_id === machineTypeId && r.effective_from <= day)
+    .sort((a, b) => (a.effective_from < b.effective_from ? 1 : -1))[0]
+  return row ? rateRowToBlockRates(row) : null
 }
 
 /**
@@ -179,37 +190,50 @@ export async function getSupplierMachineTypeRate(
  * estando ativas hoje sob o preço vigente. Travar no fim reflete melhor "quanto custaria pra
  * manter isso agora" — o que é exatamente o que uma estimativa em aberto precisa responder.
  */
+export type AllocationCosts = {
+  valid_cost: number | null
+  gross_cost: number | null
+  credit_amount: number | null
+  rate_source: 'category' | 'machine' | 'none'
+  blocks: { fourWeekBlocks: number; weeks: number; days: number } | null
+}
+
 async function calculateAllocationCosts(
   machineId: string,
   asOfDate: string,
   startDate: string,
   endDate: string,
   maintenancePeriods: Array<{ start_date: string; end_date: string | null; description: string }>
-): Promise<{
-  valid_cost: number | null
-  gross_cost: number | null
-  credit_amount: number | null
-  rate_source: 'category' | 'machine' | 'none'
-}> {
-  const none = { valid_cost: null, gross_cost: null, credit_amount: null, rate_source: 'none' as const }
-
+): Promise<AllocationCosts> {
   const { data: machine } = await supabaseServer
     .from('machines')
     .select('ownership_type, supplier_id, machine_type_id, daily_rate, weekly_rate, monthly_rate')
     .eq('id', machineId)
     .single()
 
+  let categoryRate: (BlockRates & { effectiveFrom?: string }) | null = null
+  if (machine?.ownership_type === 'rented' && machine.supplier_id && machine.machine_type_id) {
+    categoryRate = await getSupplierMachineTypeRate(machine.supplier_id, machine.machine_type_id, asOfDate)
+  }
+  return allocationCostsFrom(machine, categoryRate, startDate, endDate, maintenancePeriods)
+}
+
+/** Parte pura de calculateAllocationCosts: máquina e taxa da categoria já carregadas. */
+export function allocationCostsFrom(
+  machine: any,
+  categoryRate: (BlockRates & { effectiveFrom?: string }) | null,
+  startDate: string,
+  endDate: string,
+  maintenancePeriods: Array<{ start_date: string; end_date: string | null; description: string }>
+): AllocationCosts {
+  const none = { valid_cost: null, gross_cost: null, credit_amount: null, rate_source: 'none' as const, blocks: null }
+
   if (!machine || machine.ownership_type !== 'rented') {
     return none
   }
 
-  let rates: (BlockRates & { effectiveFrom?: string }) | null = null
-  let rate_source: 'category' | 'machine' | 'none' = 'none'
-
-  if (machine.supplier_id && machine.machine_type_id) {
-    rates = await getSupplierMachineTypeRate(machine.supplier_id, machine.machine_type_id, asOfDate)
-    if (rates) rate_source = 'category'
-  }
+  let rates: (BlockRates & { effectiveFrom?: string }) | null = categoryRate
+  let rate_source: 'category' | 'machine' | 'none' = rates ? 'category' : 'none'
 
   if (!rates && (machine.daily_rate || machine.weekly_rate || machine.monthly_rate)) {
     rates = {
@@ -241,7 +265,7 @@ async function calculateAllocationCosts(
   const gross_cost = grossResult?.cost ?? null
   const credit_amount = valid_cost != null && gross_cost != null ? gross_cost - valid_cost : null
 
-  return { valid_cost, gross_cost, credit_amount, rate_source }
+  return { valid_cost, gross_cost, credit_amount, rate_source, blocks: validResult?.breakdown ?? null }
 }
 
 /**
@@ -264,21 +288,27 @@ export async function calculateAllocationDayBreakdown(
     .order('created_at', { ascending: true })
 
   const periods = buildMaintenancePeriods(downtimeEvents || [])
+  const costs = await calculateAllocationCosts(machineId, endDate, startDate, endDate, periods)
+  const { blocks, ...breakdown } = allocationDayBreakdownFrom(periods, startDate, endDate, costs)
+  return breakdown
+}
+
+/** Parte pura de calculateAllocationDayBreakdown: períodos de manutenção e custo já calculados. */
+export function allocationDayBreakdownFrom(
+  periods: Array<{ start_date: string; end_date: string | null; description: string }>,
+  startDate: string,
+  endDate: string,
+  costs: AllocationCosts
+): AllocationDayBreakdown & { blocks: AllocationCosts['blocks'] } {
   const { totalOverlapDays, overlappingPeriods } = overlapDays(startDate, endDate, periods)
 
   const total_days = diffDays(endDate, startDate)
   const invalid_days = totalOverlapDays
   const valid_days = Math.max(0, total_days - invalid_days)
-
-  const { valid_cost, gross_cost, credit_amount, rate_source } = await calculateAllocationCosts(
-    machineId,
-    endDate,
-    startDate,
-    endDate,
-    periods
-  )
+  const { valid_cost, gross_cost, credit_amount, rate_source, blocks } = costs
 
   return {
+    blocks,
     start_date: startDate,
     end_date: endDate,
     total_days,

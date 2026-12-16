@@ -7,6 +7,7 @@ import { DOWNTIME_REASON_LABELS } from '@/lib/permissions'
 import { formatConstruction } from '@/lib/allocation/formatConstruction'
 import { getMachineIconUrl } from '@/lib/supabase'
 import { formatCurrency } from '@/lib/formatCurrency'
+import { getEntityEvents as getEntityEventsOf, siteDayStatus, siteAllocationStatusToday } from '@/lib/calendar/siteCalendar'
 
 interface SiteDetailsModalProps {
   isOpen: boolean
@@ -115,15 +116,7 @@ export default function SiteDetailsModal({
     }
   }, [isOpen])
 
-  const getEntityEvents = useCallback((allEvents: any[], entityId: string | null) => {
-    if (!entityId) return []
-    return allEvents.filter(e => 
-      e.machine_id === entityId ||
-      e.machine?.id === entityId ||
-      e.extension_id === entityId ||
-      e.extension?.id === entityId
-    )
-  }, [])
+  const getEntityEvents = useCallback((allEvents: any[], entityId: string | null) => getEntityEventsOf(allEvents, entityId), [])
 
   const getExpirationDate = useCallback((machineId: string | null) => {
     if (!machineId) return null
@@ -213,208 +206,17 @@ export default function SiteDetailsModal({
     return currentSite
   }, [getSystemDateStr, getEntityEvents])
 
-  const getDayStatus = useCallback((date: Date, entityId: string | null, allEvents: any[]) => {
-    if (!entityId) return { status: 'not-allocated', isOtherSite: false }
+  const getDayStatus = useCallback((date: Date, entityId: string | null, allEvents: any[]) =>
+    siteDayStatus(getSystemDateStr(date), entityId, allEvents, site?.id, getExpirationDate(entityId), getSystemDateStr),
+  [getExpirationDate, getSystemDateStr, site?.id])
 
-    const dateStr = getSystemDateStr(date)
-    const entityEvents = getEntityEvents(allEvents, entityId)
-    const sortedEvents = [...entityEvents].sort((a, b) => 
-      new Date(a.event_date).getTime() - new Date(b.event_date).getTime()
-    )
-
-    let isAllocated = false
-    let isInDowntime = false
-    let isInTransit = false
-    let currentSiteId = null
-
-    for (const event of sortedEvents) {
-      const eventDateStr = getSystemDateStr(event.event_date)
-      if (eventDateStr > dateStr) break
-      
-      if (event.status !== 'approved' && event.event_type !== 'refueling') continue
-
-      switch (event.event_type) {
-        case 'start_allocation':
-        case 'extension_attach':
-        case 'transport_arrival':
-          isAllocated = true
-          isInDowntime = false
-          currentSiteId = event.site?.id
-          if (event.event_type === 'transport_arrival' && eventDateStr === dateStr) {
-            isInTransit = true
-          } else {
-            isInTransit = false
-          }
-          break
-        
-        case 'transport_start':
-          isInTransit = true
-          break
-
-        case 'end_allocation':
-        case 'extension_detach':
-          if (eventDateStr < dateStr) {
-            isAllocated = false
-            isInTransit = false
-            isInDowntime = false
-            currentSiteId = null
-          }
-          break
-
-        case 'downtime_start':
-        case 'start_downtime':
-          isInDowntime = true
-          break
-
-        case 'downtime_end':
-        case 'end_downtime':
-          if (eventDateStr < dateStr) {
-            isInDowntime = false
-          }
-          break
-      }
-    }
-
-    const isOtherSite = currentSiteId && site?.id && String(currentSiteId) !== String(site.id)
-    let status: 'not-allocated' | 'working' | 'working-exceeded' | 'maintenance' | 'in-transit' = 'not-allocated'
-
-    if (isAllocated) {
-      const expirationDate = getExpirationDate(entityId)
-      if (expirationDate && dateStr > expirationDate) {
-        if (isInTransit) status = 'in-transit'
-        else if (isInDowntime) status = 'maintenance'
-        else status = 'working-exceeded'
-      } else {
-        if (isInTransit) status = 'in-transit'
-        else if (isInDowntime) status = 'maintenance'
-        else status = 'working'
-      }
-    }
-
-    return { status, isOtherSite }
-  }, [getExpirationDate, getSystemDateStr, getEntityEvents, site?.id])
-
-  const getAllocationStatusToday = (allocation: any) => {
-    const machineId = allocation.machine_id
-    const { status: dayStatus } = getDayStatus(new Date(), machineId, filteredEvents)
-    
-    // Busca se existe manutenção ativa para esta máquina em QUALQUER lugar
-    const allMachineEvents = getEntityEvents(filteredEvents, machineId)
-    const hasActiveDowntime = allMachineEvents.some(e => 
-      (e.event_type === 'downtime_start' || e.event_type === 'start_downtime') && 
-      e.status === 'approved' &&
-      !allMachineEvents.some(end => 
-        (end.event_type === 'downtime_end' || end.event_type === 'end_downtime') && 
-        new Date(end.event_date) > new Date(e.event_date)
-      )
-    )
-
-    const isMaintenance = dayStatus === 'maintenance' || hasActiveDowntime
-    const isExceeded = dayStatus === 'working-exceeded'
-    const isInTransit = dayStatus === 'in-transit' || allocation.status === 'in_transit'
-    
-
-
-    // Uma alocação é considerada ativa se o seu status no ciclo for 'allocated'
-    const isStillAllocated = allocation.status === 'allocated' || allocation.status === 'active' || allocation.status === 'exceeded'
-    
-    // Verificamos se houve fim de alocação após o início desta alocação nos eventos aprovados
-    const allocationStartDate = new Date(allocation.start_date || allocation.allocation_start)
-    const hasEndEvent = allMachineEvents.some(e => 
-      e.event_type === 'end_allocation' && 
-      e.status === 'approved' &&
-      new Date(e.event_date) >= allocationStartDate
-    )
-
-    // Se houve evento de fim, ela está encerrada, independente do status no objeto allocation
-    const isActuallyEnded = !isStillAllocated || hasEndEvent
-
-    if (isMaintenance) {
-      return {
-        isActive: true,
-        label: 'Manutenção',
-        className: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
-      }
-    }
-
-    if (isInTransit) {
-      // Prioridade absoluta para a presença física:
-      // Se is_currently_at_site for true, ela está CHEGANDO nesta obra (Em trânsito)
-      // Se is_currently_at_site for false, ela SAIU desta obra (Movida)
-      const isCurrentlyHere = allocation.is_currently_at_site === true
-      
-      // Se houve um evento de fim de alocação, ignoramos o status de trânsito para mostrar Encerrada
-      if (hasEndEvent) {
-        // Segue para o fluxo de Encerrada
-      } else {
-        return {
-          isActive: true,
-          label: isCurrentlyHere ? 'Em trânsito' : 'Movida',
-          className: isCurrentlyHere 
-            ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
-            : 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-400 font-bold border border-pink-200'
-        }
-      }
-    }
-
-    if (isExceeded && !isActuallyEnded) {
-      return {
-        isActive: true,
-        label: 'Ativa Excedida',
-        className: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 font-semibold border border-red-200'
-      }
-    }
-    
-    // Se não estiver fisicamente aqui e não for sede, e NÃO houver evento de fim, é 'Movida'
-    if (!isActuallyEnded && allocation.is_currently_at_site === false && !site?.is_headquarters) {
-      return {
-        isActive: true,
-        label: 'Movida',
-        className: 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-400 font-bold border border-pink-200'
-      }
-    }
-    
-    const today = getSystemDateStr(new Date())
-    const dateToUse = allocation.start_date || allocation.allocation_start
-    const startDate = dateToUse ? getSystemDateStr(dateToUse) : null
-
-    if (!isActuallyEnded) {
-      // Usar planned_end_date para verificação de excedido, ou end_date como fallback
-      const expirationDateStr = allocation.planned_end_date 
-        ? getSystemDateStr(allocation.planned_end_date) 
-        : (allocation.end_date ? getSystemDateStr(allocation.end_date) : null)
-        
-      const todayStr = getSystemDateStr(new Date())
-      
-      if (expirationDateStr && todayStr > expirationDateStr) {
-        return {
-          isActive: true,
-          label: 'Ativa Excedida',
-          className: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 font-semibold border border-red-200'
-        }
-      }
-
-      return {
-        isActive: true,
-        label: 'Ativa',
-        className: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-      }
-    }
-
-    if (startDate && startDate >= today) {
-      return {
-        isActive: false,
-        label: 'Agendada',
-        className: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-      }
-    }
-
-    return {
-      isActive: false,
-      label: 'Encerrada',
-      className: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 font-medium'
-    }
-  }
+  const getAllocationStatusToday = (allocation: any) => siteAllocationStatusToday(
+    allocation,
+    filteredEvents,
+    site?.is_headquarters,
+    getDayStatus(new Date(), allocation.machine_id, filteredEvents).status,
+    getSystemDateStr
+  )
 
   const STATUS_OPTIONS = [
     { label: 'Ativa',          dotClass: 'bg-green-500' },

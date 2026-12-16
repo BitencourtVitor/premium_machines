@@ -2,57 +2,7 @@
 
 import { useMemo, useState } from 'react'
 
-type CalendarPeriod = {
-  start: string
-  end: string | null
-  type: 'allocated' | 'maintenance' | 'transit'
-  site?: string
-}
-
-function buildMachinePeriods(events: any[]): CalendarPeriod[] {
-  const sorted = [...events]
-    .filter(e => e.status === 'approved' || e.event_type === 'refueling')
-    .sort((a, b) => new Date(a.event_date).getTime() - new Date(b.event_date).getTime())
-
-  const periods: CalendarPeriod[] = []
-  let allocStart: string | null = null
-  let allocSite: string | null = null
-  let maintenStart: string | null = null
-  let transitStart: string | null = null
-
-  for (const e of sorted) {
-    const d = e.event_date.split('T')[0]
-    switch (e.event_type) {
-      case 'start_allocation':
-        allocStart = d; allocSite = e.site?.title || null; break
-      case 'end_allocation':
-        if (allocStart) { periods.push({ start: allocStart, end: d, type: 'allocated', site: allocSite || undefined }); allocStart = null; allocSite = null } break
-      case 'downtime_start':
-        maintenStart = d; break
-      case 'downtime_end':
-        if (maintenStart) { periods.push({ start: maintenStart, end: d, type: 'maintenance' }); maintenStart = null } break
-      case 'transport_start':
-        if (allocStart) { periods.push({ start: allocStart, end: d, type: 'allocated', site: allocSite || undefined }); allocStart = null; allocSite = null }
-        transitStart = d; break
-      case 'transport_arrival':
-        if (transitStart) { periods.push({ start: transitStart, end: d, type: 'transit' }); transitStart = null }
-        allocStart = d; allocSite = e.site?.title || null; break
-    }
-  }
-  if (allocStart) periods.push({ start: allocStart, end: null, type: 'allocated', site: allocSite || undefined })
-  if (maintenStart) periods.push({ start: maintenStart, end: null, type: 'maintenance' })
-  if (transitStart) periods.push({ start: transitStart, end: null, type: 'transit' })
-  return periods
-}
-
-function getDayPeriod(dateStr: string, periods: CalendarPeriod[]): CalendarPeriod | null {
-  const todayStr = new Date().toISOString().split('T')[0]
-  for (const p of periods) {
-    const end = p.end ?? todayStr
-    if (dateStr >= p.start && dateStr <= end) return p
-  }
-  return null
-}
+import { buildMachinePeriods, getDayPeriod, CalendarPeriod } from '@/lib/calendar/machineCalendar'
 
 const PERIOD_COLORS = {
   allocated: 'bg-green-500',

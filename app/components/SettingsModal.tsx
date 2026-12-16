@@ -6,14 +6,15 @@ import PinInput from './PinInput'
 import CustomDropdown from './CustomDropdown'
 import { getSessionUser, setSessionUser } from '@/lib/session'
 import { TIMEZONE_OPTIONS } from '@/lib/timezone'
-import { LuUser, LuClock, LuX, LuSave } from 'react-icons/lu'
+import { LuUser, LuClock, LuX, LuSave, LuKeyRound } from 'react-icons/lu'
+import ApiAccessPanel from './ApiAccessPanel'
 
 interface SettingsModalProps {
   isOpen: boolean
   onClose: () => void
 }
 
-type SettingsTab = 'perfil' | 'timezone'
+type SettingsTab = 'perfil' | 'timezone' | 'api'
 
 export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('perfil')
@@ -88,6 +89,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const menuItems = [
     { id: 'perfil', label: 'Meu Perfil', icon: LuUser },
     { id: 'timezone', label: 'Fuso Horário', icon: LuClock },
+    ...(user?.role === 'admin' || user?.role === 'dev' ? [{ id: 'api', label: 'Acesso à API', icon: LuKeyRound }] : []),
   ]
 
   return (
@@ -99,7 +101,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       />
 
       {/* Modal Container */}
-      <div className="relative bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
+      <div className={`relative bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full ${activeTab === 'api' ? 'max-w-5xl' : 'max-w-3xl'} max-h-[90vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200`}>
         
         {/* Header - Centralized Title */}
         <div className="flex-shrink-0 px-6 py-4 border-b border-gray-100 dark:border-gray-700 flex items-center justify-center relative bg-gray-50/50 dark:bg-gray-800/50">
@@ -212,6 +214,8 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                 </div>
               )}
 
+              {activeTab === 'api' && user && <ApiAccessPanel userId={user.id} />}
+
               {/* Status Messages */}
               <div className="min-h-[48px] flex items-end">
                 {error && (
@@ -232,7 +236,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="flex-shrink-0 px-4 md:px-6 py-4 border-t border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50 flex justify-end">
+        {activeTab !== 'api' && <div className="flex-shrink-0 px-4 md:px-6 py-4 border-t border-gray-100 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/50 flex justify-end">
           <button
             onClick={handleSave}
             disabled={saving}
@@ -251,7 +255,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             )}
             {saving ? 'Salvando...' : 'Salvar Alterações'}
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   )
