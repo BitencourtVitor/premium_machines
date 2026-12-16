@@ -512,13 +512,17 @@ relatório. Datas sem fuso são `AAAA-MM-DD`; instantes, ISO UTC. Não há PDF n
 
 | `name` | Parâmetros extras | Blocos |
 |---|---|---|
-| `allocations` | (usa só `to`: estado no fim desse dia) | `allocations` |
+| `allocations` | (usa só `to`, padrão hoje: estado no fim desse dia; `from` é opcional) | `allocations` |
 | `machine-history` | `machineId` (obrigatório) | `machine`, `events`, `allocationCycles` |
 | `refueling-control` | | `events`, `templates`, `period` |
 | `maintenance-time` | `provider`, `maintenanceCategory` (`all`, `preventive`, `corrective`) | `maintenanceEvents` |
 | `allocation-credits` | | `summaryBySupplier`, `allocations` |
 | `backcharges` | | `backcharges` |
 | `events-by-site` | `siteIds` (lista separada por vírgula) | `sites` |
+
+Limite de tempo: cada chamada tem 30 s. Hoje `allocation-credits` pode estourar na primeira chamada
+depois de um período sem uso (resposta `504` da Vercel, fora do formato de erro da API); a segunda
+responde em poucos segundos. Trate `504` como "tente de novo".
 
 ### `allocations` (situação das alocações)
 

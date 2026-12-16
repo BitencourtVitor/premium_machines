@@ -63,11 +63,12 @@ export async function getReport(req: NextRequest, name: string) {
   const today = new Date().toISOString().split('T')[0]
   const from = dayParam(req, 'from') ?? (allPeriod ? '1970-01-01' : null)
   const to = dayParam(req, 'to') ?? today
-  if (!from) throw badRequest('from is required unless allPeriod=true')
-  const params = report.params(from, to, allPeriod)
+  // o relatório de alocações é uma foto no fim de `to`; os demais precisam do intervalo
+  if (!from && name !== 'allocations') throw badRequest('from is required unless allPeriod=true')
+  const params = report.params(from ?? to, to, allPeriod)
   for (const k of report.passthrough ?? []) if (sp.get(k)) params[k] = sp.get(k)!
   const body = await callInternal(report.handler, params)
-  return { report: name, from: allPeriod ? null : from, to: allPeriod ? null : to, allPeriod, ...toPublicJson(body) }
+  return { report: name, from: allPeriod ? null : from ?? null, to: allPeriod ? null : to, allPeriod, ...toPublicJson(body) }
 }
 
 export async function getDashboard() {
