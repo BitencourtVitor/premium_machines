@@ -14,10 +14,6 @@ export default function SuspendedPage() {
         <h1 className="text-2xl md:text-3xl font-bold text-gray-900 dark:text-white">System suspended</h1>
         <p className="text-gray-600 dark:text-gray-300">Premium Machines is suspended and is not available.</p>
       </div>
-      <div lang="pt-BR" className="space-y-1 max-w-md text-sm text-gray-500 dark:text-gray-400">
-        <p className="font-semibold">Sistema suspenso</p>
-        <p>O Premium Machines está suspenso e não está disponível.</p>
-      </div>
     </main>
   )
 }
