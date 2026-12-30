@@ -1,36 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { SESSION_COOKIE, SESSION_TTL_S, sessionCookieOptions, signSession, verifySession } from '@/lib/sessionToken'
 
-// SEG-1: toda rota de /api exige a sessão assinada emitida no login, salvo as abaixo.
-const OPEN: Array<[method: string, path: RegExp]> = [
-  ['*', /^\/api\/auth\/(login|logout)$/],
-  ['GET', /^\/api\/auth\/users$/], // lista de usuários da tela de login
-  ['GET', /^\/api\/suppliers$/], // fornecedores da tela de login (usuário fornecedor)
-  ['*', /^\/api\/public\//], // API pública: Bearer token próprio
-  ['*', /^\/api\/internal\//], // despacho do webhook: segredo próprio
-  ['*', /^\/api\/admin\/api-access$/], // Acesso à API: ticket próprio (PIN do admin)
-]
-
-export async function middleware(req: NextRequest) {
+// SISTEMA SUSPENSO: toda página mostra /suspended e nenhuma rota de /api executa, nem a pública.
+// Código e dados continuam intactos. Para reativar, reverter o commit que trouxe este arquivo
+// (volta o middleware que confere a sessão).
+export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
-  const isOpen = OPEN.some(([method, path]) => (method === '*' || method === req.method) && path.test(pathname))
-  if (req.method === 'OPTIONS' || isOpen) return NextResponse.next()
+  if (!/^\/api(\/|$)/.test(pathname)) return NextResponse.rewrite(new URL('/suspended', req.url))
 
-  const claims = await verifySession(req.cookies.get(SESSION_COOKIE)?.value)
-  if (!claims) {
-    // o cabeçalho avisa o navegador (SessionTimeoutWatcher) para voltar ao login
-    return NextResponse.json(
-      { success: false, message: 'Sessão expirada. Entre novamente.' },
-      { status: 401, headers: { 'x-session-required': '1' } }
-    )
+  const code = 'suspended'
+  const message = 'Premium Machines is suspended'
+  if (pathname.startsWith('/api/public/')) {
+    return NextResponse.json({ error: { code, message } }, { status: 503 })
   }
-
-  const res = NextResponse.next()
-  // renovação deslizante: passou da metade do prazo, emite um cookie novo
-  if (claims.exp - Date.now() / 1000 < SESSION_TTL_S / 2) {
-    res.cookies.set(SESSION_COOKIE, await signSession(claims), sessionCookieOptions)
-  }
-  return res
+  // 401 com x-session-required faz as abas já abertas saírem da tela e caírem na suspensão
+  return NextResponse.json({ success: false, code, message }, { status: 401, headers: { 'x-session-required': '1' } })
 }
 
-export const config = { matcher: '/api/:path*' }
+// Fora do bloqueio, só os arquivos estáticos que a tela usa (ancorado no início: /api nunca escapa).
+export const config = {
+  matcher: '/((?!_next/static/|premium_logo_vetorizado|icon_machines_|manifest\\.json).*)',
+}
